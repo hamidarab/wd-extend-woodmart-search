@@ -172,7 +172,7 @@ class WDCAS_Plugin {
                 'title' => html_entity_decode(get_the_title($pid), ENT_QUOTES, 'UTF-8'),
                 'url'   => get_permalink($pid),
                 'img'   => $show_img ? ( get_the_post_thumbnail_url($pid, 'woocommerce_thumbnail') ?: wc_placeholder_img_src() ) : '',
-                'price' => $show_price ? wp_strip_all_tags($p->get_price_html()) : '',
+                'price' => $show_price ? $this->format_suggestion_price($p) : '',
                 'sku'   => $p->get_sku(),
             ];
         }
@@ -217,7 +217,7 @@ class WDCAS_Plugin {
     
         $out .= '<div class="wd-results-footer">'
               .   '<a class="wd-view-all" href="'.esc_url($search_url).'">'
-              .     sprintf( esc_html__('View all results for "%s"', 'wdcas'), esc_html($q) )
+              .     sprintf( esc_html__('مشاهده همه نتایج برای "%s"', 'wdcas'), esc_html($q) )
               .   '</a>'
               . '</div>';
     
@@ -227,6 +227,101 @@ class WDCAS_Plugin {
 
     private function render_empty() {
         return '<div class="wd-empty">'.esc_html__('No results', 'wdcas').'</div>';
+    }
+
+    /**
+     * Build a clean price HTML snippet for suggestions.
+     *
+     * @param WC_Product $product
+     */
+    private function format_suggestion_price( $product ) {
+        if ( ! $product || ! class_exists('WC_Product') || ! is_a( $product, 'WC_Product' ) ) {
+            return '';
+        }
+
+        if ( $product->is_type('variable') ) {
+            return $this->format_variable_price($product);
+        }
+
+        $raw_price = $product->get_price();
+        if ( '' === $raw_price ) {
+            return '';
+        }
+
+        $current_price = wc_price( wc_get_price_to_display( $product ) );
+        $regular_price = $product->get_regular_price();
+        $sale_price    = $product->get_sale_price();
+
+        if (
+            $product->is_on_sale()
+            && '' !== $regular_price
+            && '' !== $sale_price
+            && (float) $sale_price < (float) $regular_price
+        ) {
+            $regular_display = wc_price( wc_get_price_to_display( $product, ['price' => $regular_price] ) );
+            $sale_display    = wc_price( wc_get_price_to_display( $product, ['price' => $sale_price] ) );
+
+            return sprintf(
+                '<del class="wd-price-old">%s</del><span class="wd-price-sep">&ndash;</span><ins class="wd-price-current">%s</ins>',
+                $regular_display,
+                $sale_display
+            );
+        }
+
+        return sprintf('<span class="wd-price-single">%s</span>', $current_price);
+    }
+
+    /**
+     * Format price ranges for variable products.
+     *
+     * @param WC_Product_Variable $product
+     */
+    private function format_variable_price( $product ) {
+        if ( ! class_exists('WC_Product_Variable') || ! is_a( $product, 'WC_Product_Variable' ) ) {
+            return '';
+        }
+
+        $min_price = $product->get_variation_price('min', true);
+        $max_price = $product->get_variation_price('max', true);
+
+        if ( '' === $min_price ) {
+            return '';
+        }
+
+        $range_html = $this->format_price_range_html( $min_price, $max_price );
+
+        if ( $product->is_on_sale() ) {
+            $min_regular = $product->get_variation_regular_price('min', true);
+            $max_regular = $product->get_variation_regular_price('max', true);
+
+            if ( '' !== $min_regular && (float) $min_regular > (float) $min_price ) {
+                $regular_html = $this->format_price_range_html( $min_regular, $max_regular ?: $min_regular );
+
+                if ( $regular_html ) {
+                    return sprintf(
+                        '<del class="wd-price-old">%s</del><span class="wd-price-sep">&ndash;</span><ins class="wd-price-current">%s</ins>',
+                        $regular_html,
+                        $range_html
+                    );
+                }
+            }
+        }
+
+        return sprintf('<span class="wd-price-range">%s</span>', $range_html);
+    }
+
+    private function format_price_range_html( $min, $max ) {
+        $min = (float) $min;
+        $max = ( '' === $max ) ? $min : (float) $max;
+
+        $min_display = wc_price( $min );
+        $max_display = wc_price( $max );
+
+        if ( abs( $min - $max ) < pow( 10, - wc_get_price_decimals() ) ) {
+            return $min_display;
+        }
+
+        return wc_format_price_range( $min_display, $max_display );
     }
 }
 new WDCAS_Plugin();
@@ -264,4 +359,3 @@ add_filter('posts_search', function($search, $wp_query){
     }
     return $search;
 }, 10, 2);
-
